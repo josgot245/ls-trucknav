@@ -22,6 +22,8 @@ data class UiState(
     val vehicleMode: VehicleMode = VehicleMode.TRUCK,
 
     val routingUrl: String = SettingsRepository.DEFAULT_ROUTING_URL,
+    /** Optionaler TomTom-API-Key fuer bundesweite Verkehrsmeldungen. */
+    val tomtomApiKey: String = "",
     val carFallback: Boolean = true,
     val voiceEnabled: Boolean = true,
     val cameraWarnings: Boolean = true,
@@ -51,6 +53,15 @@ data class UiState(
     val trafficWarnings: List<TrafficWarning> = emptyList(),
     val trafficWarning: TrafficWarning? = null,
     val trafficWarningDistance: Double = 0.0,
+
+    /** Zeitpunkt der letzten erfolgreichen Verkehrsabfrage (Epochen-Millis). */
+    val trafficFetchedAt: Long? = null,
+
+    /** Verkehrsmeldungen entlang der Route (gefuellte Liste im Fenster). */
+    val trafficEntries: List<TrafficEntry> = emptyList(),
+
+    /** Fenster mit den Verkehrsmeldungen auf der Route ist geoeffnet. */
+    val showTrafficList: Boolean = false,
 
     /** LKW-Punkte (Parkplatz, Raststaette, Tankstelle) aus OpenStreetMap. */
     val truckPoisEnabled: Boolean = false,
@@ -135,6 +146,7 @@ data class UiState(
 /** Buendelt die App-weiten Schalter aus dem Einstellungsdialog. */
 data class AppOptions(
     val routingUrl: String,
+    val tomtomApiKey: String,
     val vehicleMode: VehicleMode,
     val carFallback: Boolean,
     val voiceEnabled: Boolean,

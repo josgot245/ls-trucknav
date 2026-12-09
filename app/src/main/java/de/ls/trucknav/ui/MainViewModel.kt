@@ -24,6 +24,7 @@ import de.ls.trucknav.model.SpeedCamera
 import de.ls.trucknav.model.TrafficKind
 import de.ls.trucknav.model.TrafficWarning
 import de.ls.trucknav.model.TruckPoi
+import de.ls.trucknav.model.TruckPoiKind
 import de.ls.trucknav.nav.NavigationEngine
 import de.ls.trucknav.net.AutobahnService
 import de.ls.trucknav.net.PhotonApi
@@ -31,6 +32,8 @@ import de.ls.trucknav.net.RoutingException
 import de.ls.trucknav.net.SpeedCameraService
 import de.ls.trucknav.net.SpeedLimitService
 import de.ls.trucknav.net.Tankpool24Service
+import de.ls.trucknav.net.TomTomTrafficService
+import de.ls.trucknav.net.TrafficBoundingBox
 import de.ls.trucknav.net.TruckInfoService
 import de.ls.trucknav.net.UpdateService
 import de.ls.trucknav.net.ValhallaApi
@@ -64,6 +67,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val cameraApi = SpeedCameraService()
     private val autobahnApi = AutobahnService()
     private val truckInfoApi = TruckInfoService()
+    private val tomTomApi = TomTomTrafficService()
     private val tankpoolApi = Tankpool24Service(application.filesDir)
     private val updateApi = UpdateService()
     private val tracker = LocationTracker(application)
@@ -101,6 +105,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastTrafficFetchAt = 0L
     private val announcedTraffic = HashSet<String>()
 
+    // Getrennte Puffer der Verkehrsquellen; angezeigt wird die Vereinigung.
+    private var autobahnWarnings: List<TrafficWarning> = emptyList()
+    private var osmWarnings: List<TrafficWarning> = emptyList()
+
+    // TomTom Traffic (optional, bundesweit): Umkreis und Abfragezeitpunkt.
+    private var tomtomJob: Job? = null
+    private var tomtomWarnings: List<TrafficWarning> = emptyList()
+    private var lastTomtomCenter: GeoPoint? = null
+    private var lastTomtomFetchAt = 0L
+    private var lastTomtomKey: String? = null
+
+    // Verkehrsliste auf der Route.
+    private var trafficListJob: Job? = null
+    private var lastTrafficListCenter: GeoPoint? = null
+
     // Baustellen abseits der Autobahn (OpenStreetMap, best-effort).
     private var roadworksJob: Job? = null
     private var lastRoadworksCenter: GeoPoint? = null
@@ -111,6 +130,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var lastPoiCenter: GeoPoint? = null
     private var lastPoiFetchAt = 0L
     private var overpassPois: List<TruckPoi> = emptyList()
+
+    // Offizielle LKW-Parkplaetze der Autobahn GmbH, je Autobahn zwischengespeichert.
+    private val officialParkingByRoad = HashMap<String, List<TruckPoi>>()
+    private val officialParkingLoading = HashSet<String>()
+    private var officialParkingRoads: Set<String> = emptySet()
+    private var officialParkingPois: List<TruckPoi> = emptyList()
 
     // Tankpool24-Stationen (offizielle Liste, einmalig geladen).
     private var tankpoolJob: Job? = null
@@ -135,6 +160,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     profile = settings.profile,
                     vehicleMode = settings.vehicleMode,
                     routingUrl = settings.routingUrl,
+                    tomtomApiKey = settings.tomtomApiKey,
                     carFallback = settings.carFallback,
                     voiceEnabled = settings.voiceEnabled,
                     cameraWarnings = settings.cameraWarnings,
@@ -287,6 +313,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val center = lastTankpoolListCenter
             if (center == null || distanceMeters(center, smoothed.point) > TANKPOOL_LIST_REFRESH_DISTANCE_M) {
                 refreshTankpoolList()
+            }
+        }
+
+        // Verkehrsliste ebenso nur bei Bedarf und nach deutlicher Bewegung.
+        if (_state.value.showTrafficList) {
+            val center = lastTrafficListCenter
+            if (center == null || distanceMeters(center, smoothed.point) > TRAFFIC_LIST_REFRESH_DISTANCE_M) {
+                refreshTrafficList()
             }
         }
 
@@ -451,7 +485,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Laedt Verkehrsmeldungen passend zur befahrenen Strasse. Auf Autobahnen
      * die Meldungen der Autobahn GmbH, sonst (best-effort) Baustellen aus
-     * OpenStreetMap, damit auch Landstrassen abgedeckt sind.
+     * OpenStreetMap, damit auch Landstrassen abgedeckt sind. Ist ein
+     * TomTom-Key hinterlegt, kommen bundesweite Meldungen hinzu.
      */
     private fun maybeFetchTraffic(point: GeoPoint, roadName: String?) {
         if (!_state.value.trafficEnabled) {
@@ -464,41 +499,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             maybeFetchOsmRoadworks(point)
         }
+        maybeFetchTomTomTraffic(point)
     }
 
     /** Verwirft alle Verkehrsmeldungen (Quelle gewechselt oder deaktiviert). */
     private fun clearTraffic() {
+        trafficJob?.cancel()
+        roadworksJob?.cancel()
+        tomtomJob?.cancel()
+        trafficJob = null
+        roadworksJob = null
+        tomtomJob = null
         lastTrafficRoad = null
         lastRoadworksCenter = null
-        if (_state.value.trafficWarnings.isNotEmpty() || _state.value.trafficWarning != null) {
-            _state.update {
-                it.copy(
-                    trafficWarnings = emptyList(),
-                    trafficWarning = null,
-                    trafficWarningDistance = 0.0,
-                )
-            }
-        }
+        lastTomtomCenter = null
+        lastTomtomKey = null
+        autobahnWarnings = emptyList()
+        osmWarnings = emptyList()
+        tomtomWarnings = emptyList()
+        publishTraffic(fresh = false)
+        _state.update { it.copy(trafficWarning = null, trafficWarningDistance = 0.0) }
     }
 
     private fun maybeFetchAutobahnTraffic(point: GeoPoint, road: String) {
-        if (trafficJob?.isActive == true || roadworksJob?.isActive == true) return
         // Von der Landstrasse auf die Autobahn gewechselt: OSM-Baustellen weg.
         if (lastRoadworksCenter != null) {
+            roadworksJob?.cancel()
+            roadworksJob = null
             lastRoadworksCenter = null
-            _state.update {
-                it.copy(
-                    trafficWarnings = emptyList(),
-                    trafficWarning = null,
-                    trafficWarningDistance = 0.0,
-                )
-            }
+            osmWarnings = emptyList()
+            publishTraffic(fresh = false)
         }
+        if (trafficJob?.isActive == true) return
 
         val now = SystemClock.elapsedRealtime()
         val roadChanged = road != lastTrafficRoad
         if (!roadChanged && now - lastTrafficFetchAt < TRAFFIC_MIN_INTERVAL_MS) return
 
+        if (roadChanged) {
+            // Keine Meldungen der zuvor befahrenen Autobahn weiterzeigen.
+            autobahnWarnings = emptyList()
+            publishTraffic(fresh = false)
+        }
         lastTrafficFetchAt = now
         lastTrafficRoad = road
         trafficJob = viewModelScope.launch {
@@ -508,23 +550,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 lastTrafficRoad = null
                 return@launch
             }
-            _state.update { it.copy(trafficWarnings = warnings) }
+            autobahnWarnings = warnings
+            publishTraffic(fresh = true)
         }
     }
 
     private fun maybeFetchOsmRoadworks(point: GeoPoint) {
-        if (trafficJob?.isActive == true || roadworksJob?.isActive == true) return
         // Von der Autobahn auf die Landstrasse gewechselt: Meldungen weg.
         if (lastTrafficRoad != null) {
+            trafficJob?.cancel()
+            trafficJob = null
             lastTrafficRoad = null
-            _state.update {
-                it.copy(
-                    trafficWarnings = emptyList(),
-                    trafficWarning = null,
-                    trafficWarningDistance = 0.0,
-                )
-            }
+            autobahnWarnings = emptyList()
+            publishTraffic(fresh = false)
         }
+        if (roadworksJob?.isActive == true) return
 
         val now = SystemClock.elapsedRealtime()
         if (now - lastRoadworksFetchAt < ROADWORKS_MIN_INTERVAL_MS) return
@@ -539,7 +579,132 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 lastRoadworksCenter = null
                 return@launch
             }
-            _state.update { it.copy(trafficWarnings = warnings) }
+            osmWarnings = warnings
+            publishTraffic(fresh = true)
+        }
+    }
+
+    /**
+     * Laedt bundesweite Meldungen von TomTom, wenn ein API-Key hinterlegt ist.
+     * Die Abfrage laeuft selten (Kontingent) und deckt die Route bzw. einen
+     * Umkreis um die Position ab.
+     */
+    private fun maybeFetchTomTomTraffic(point: GeoPoint) {
+        val key = _state.value.tomtomApiKey.trim()
+        if (key.isEmpty()) {
+            if (tomtomWarnings.isNotEmpty()) {
+                tomtomWarnings = emptyList()
+                publishTraffic(fresh = false)
+            }
+            lastTomtomKey = null
+            return
+        }
+        if (tomtomJob?.isActive == true) return
+
+        val now = SystemClock.elapsedRealtime()
+        val keyChanged = key != lastTomtomKey
+        if (!keyChanged && now - lastTomtomFetchAt < TOMTOM_MIN_INTERVAL_MS) return
+        val center = lastTomtomCenter
+        if (!keyChanged && center != null &&
+            distanceMeters(center, point) < TOMTOM_REFRESH_DISTANCE_M
+        ) {
+            return
+        }
+
+        lastTomtomFetchAt = now
+        lastTomtomCenter = point
+        lastTomtomKey = key
+        val bbox = trafficBoundingBox(point)
+        tomtomJob = viewModelScope.launch {
+            val warnings = tomTomApi.incidents(bbox, key)
+            if (warnings == null) {
+                lastTomtomCenter = null
+                return@launch
+            }
+            tomtomWarnings = warnings
+            publishTraffic(fresh = true)
+        }
+    }
+
+    /** Vereinigt die Quellen, aktualisiert den Stand und die offene Liste. */
+    private fun publishTraffic(fresh: Boolean) {
+        val merged = mergeTraffic(autobahnWarnings, tomtomWarnings, osmWarnings)
+        val stamp = if (fresh) System.currentTimeMillis() else null
+        _state.update {
+            it.copy(
+                trafficWarnings = merged,
+                trafficFetchedAt = stamp ?: it.trafficFetchedAt,
+            )
+        }
+        refreshTrafficListIfOpen()
+    }
+
+    /** Oeffnet das Fenster mit den Verkehrsmeldungen auf der Route. */
+    fun openTrafficList() {
+        _state.update { it.copy(showTrafficList = true) }
+        refreshTrafficList()
+    }
+
+    fun closeTrafficList() {
+        _state.update { it.copy(showTrafficList = false) }
+    }
+
+    /**
+     * Berechnet die Meldungen entlang der aktuellen Route in Fahrtrichtung.
+     * Laeuft ausserhalb des Haupt-Threads, weil jede Meldung gegen die Route
+     * geprueft wird.
+     */
+    private fun refreshTrafficList() {
+        val snapshot = _state.value
+        val route = snapshot.route?.points
+        if (route == null || route.size < 2) {
+            _state.update { it.copy(trafficEntries = emptyList()) }
+            return
+        }
+        val warnings = snapshot.trafficWarnings
+        val position = snapshot.location
+        trafficListJob?.cancel()
+        trafficListJob = viewModelScope.launch {
+            val entries = withContext(Dispatchers.Default) {
+                trafficOnRoute(warnings, route, position)
+            }
+            lastTrafficListCenter = position
+            _state.update { it.copy(trafficEntries = entries) }
+        }
+    }
+
+    private fun refreshTrafficListIfOpen() {
+        if (_state.value.showTrafficList) refreshTrafficList()
+    }
+
+    /**
+     * Kartenausschnitt fuer die TomTom-Abfrage: bei vorhandener Route deren
+     * Ausdehnung, sonst ein Umkreis um die Position. Sehr lange Routen werden
+     * auf einen Bereich um die aktuelle Position begrenzt, damit die Abfrage
+     * klein bleibt.
+     */
+    private fun trafficBoundingBox(point: GeoPoint): TrafficBoundingBox {
+        val route = _state.value.route?.points.orEmpty()
+        val minLat = route.minOfOrNull { it.lat } ?: point.lat
+        val maxLat = route.maxOfOrNull { it.lat } ?: point.lat
+        val minLon = route.minOfOrNull { it.lon } ?: point.lon
+        val maxLon = route.maxOfOrNull { it.lon } ?: point.lon
+        val insideRoute = maxLat - minLat <= TOMTOM_MAX_BBOX_SPAN_DEG &&
+            maxLon - minLon <= TOMTOM_MAX_BBOX_SPAN_DEG
+        return if (route.size >= 2 && insideRoute) {
+            TrafficBoundingBox(
+                minLat = minLat - TOMTOM_BBOX_PADDING_DEG,
+                minLon = minLon - TOMTOM_BBOX_PADDING_DEG,
+                maxLat = maxLat + TOMTOM_BBOX_PADDING_DEG,
+                maxLon = maxLon + TOMTOM_BBOX_PADDING_DEG,
+            )
+        } else {
+            TrafficBoundingBox(
+                minLat = point.lat - TOMTOM_AREA_RADIUS_DEG,
+                minLon = point.lon - TOMTOM_AREA_RADIUS_DEG * 1.6,
+                maxLat = point.lat + TOMTOM_AREA_RADIUS_DEG,
+                maxLon = point.lon + TOMTOM_AREA_RADIUS_DEG * 1.6,
+            )
         }
     }
 
@@ -610,8 +775,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ------------------------------------- LKW-Punkte & Durchfahrtshoehen (OSM)
 
     private fun maybeFetchTruckInfo(point: GeoPoint) {
+        val road = AutobahnService.normalizeRoad(_state.value.speedLimitRoad)
+        if (road != null) maybeFetchOfficialParking(listOf(road))
         maybeFetchPois(point)
         maybeFetchHeights(point)
+    }
+
+    /**
+     * Laedt offizielle LKW-Parkplaetze der Autobahn GmbH fuer die angegebenen
+     * Autobahnen. Jede Autobahn wird pro Sitzung nur einmal abgefragt.
+     */
+    private fun maybeFetchOfficialParking(roads: Collection<String>) {
+        if (!_state.value.truckPoisEnabled) return
+        val wanted = roads
+            .mapNotNull { AutobahnService.normalizeRoad(it) }
+            .distinct()
+            .take(MAX_OFFICIAL_PARKING_ROADS)
+        if (wanted.isEmpty()) return
+        if (wanted.toSet() != officialParkingRoads) {
+            officialParkingRoads = wanted.toSet()
+            rebuildOfficialParking()
+        }
+        for (road in wanted) {
+            if (officialParkingByRoad.containsKey(road)) continue
+            if (!officialParkingLoading.add(road)) continue
+            viewModelScope.launch {
+                val pois = autobahnApi.parkingLorry(road)
+                officialParkingLoading.remove(road)
+                if (pois == null) return@launch
+                officialParkingByRoad[road] = pois
+                rebuildOfficialParking()
+                _state.value.location?.let { publishPois(it) }
+            }
+        }
+    }
+
+    private fun rebuildOfficialParking() {
+        officialParkingPois = officialParkingRoads
+            .flatMap { officialParkingByRoad[it].orEmpty() }
+            .distinctBy { it.id }
     }
 
     private fun maybeFetchPois(point: GeoPoint) {
@@ -711,14 +913,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_state.value.showTankpoolList) refreshTankpoolList()
     }
 
-    /** Fuehrt OSM-Punkte und nahe Tankpool24-Stationen zur Anzeige zusammen. */
+    /** Fuehrt OSM-Punkte, offizielle Parkplaetze und Tankpool24 zur Anzeige zusammen. */
     private fun publishPois(point: GeoPoint) {
-        val tankpool = if (_state.value.tankpoolPoisEnabled) {
+        val snapshot = _state.value
+        if (!snapshot.truckPoisEnabled) {
+            if (snapshot.truckPois.isNotEmpty()) {
+                _state.update { it.copy(truckPois = emptyList()) }
+            }
+            return
+        }
+        val route = snapshot.route?.points
+        val official = officialParkingPois.filter { poi ->
+            if (route != null && route.size >= 2) {
+                distanceToPolylineMeters(poi.point, route) <= OFFICIAL_PARKING_ROUTE_TOLERANCE_M
+            } else {
+                distanceMeters(point, poi.point) <= OFFICIAL_PARKING_RADIUS_M
+            }
+        }
+        // Offizielle Parkplaetze haben Vorrang vor angenaeherten OSM-Daten.
+        val osm = overpassPois.filter { poi ->
+            official.none { distanceMeters(it.point, poi.point) <= OFFICIAL_PARKING_DUPLICATE_M }
+        }
+        val tankpool = if (snapshot.tankpoolPoisEnabled) {
             tankpoolStations.filter { distanceMeters(point, it.point) <= TANKPOOL_RADIUS_M }
         } else {
             emptyList()
         }
-        val merged = (overpassPois + tankpool).distinctBy { it.id }
+        val merged = (official + osm + tankpool).distinctBy { "${it.kind}:${it.id}" }
         _state.update { it.copy(truckPois = merged) }
     }
 
@@ -808,10 +1029,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         announcedHeights.clear()
         lastTrafficRoad = null
         lastRoadworksCenter = null
+        autobahnWarnings = emptyList()
+        osmWarnings = emptyList()
+        tomtomWarnings = emptyList()
+        lastTomtomCenter = null
+        lastTomtomKey = null
+        officialParkingRoads = emptySet()
+        officialParkingPois = emptyList()
+        trafficListJob?.cancel()
         _state.update {
             it.copy(
                 trafficWarning = null,
                 trafficWarningDistance = 0.0,
+                trafficWarnings = emptyList(),
+                trafficEntries = emptyList(),
+                trafficFetchedAt = null,
+                showTrafficList = false,
                 heightWarning = null,
                 heightWarningDistance = 0.0,
             )
@@ -1042,7 +1275,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 nav = if (it.navActive) engine.initialUpdate() else it.nav,
             )
         }
+        maybeFetchOfficialParking(autobahnRoadsIn(route))
+        _state.value.location?.let { publishPois(it) }
         refreshTankpoolListIfOpen()
+        refreshTrafficListIfOpen()
     }
 
     /** Waehlt eine der vorgeschlagenen Routen aus (Tippen in der Vorschau). */
@@ -1179,6 +1415,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update {
             it.copy(navActive = false, nav = null, arrived = false)
         }
+        maybeFetchOfficialParking(autobahnRoadsIn(_state.value.route))
+        _state.value.location?.let { publishPois(it) }
         refreshTankpoolListIfOpen()
     }
 
@@ -1211,6 +1449,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveAppSettings(
         routingUrl: String,
+        tomtomApiKey: String,
         vehicleMode: VehicleMode,
         carFallback: Boolean,
         cameraWarnings: Boolean,
@@ -1221,15 +1460,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         mapStyleMode: MapStyleMode,
     ) {
         val cleanUrl = routingUrl.trim().ifBlank { SettingsRepository.DEFAULT_ROUTING_URL }
+        val cleanKey = tomtomApiKey.trim()
         val wasCamera = _state.value.cameraWarnings
         val wasTraffic = _state.value.trafficEnabled
         val wasPois = _state.value.truckPoisEnabled
         val wasTankpool = _state.value.tankpoolPoisEnabled
         val wasHeights = _state.value.heightWarningsEnabled
         val wasMode = _state.value.vehicleMode
+        val wasTomTomKey = _state.value.tomtomApiKey
         _state.update {
             it.copy(
                 routingUrl = cleanUrl,
+                tomtomApiKey = cleanKey,
                 vehicleMode = vehicleMode,
                 carFallback = carFallback,
                 cameraWarnings = cameraWarnings,
@@ -1243,6 +1485,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateMapStyle()
         viewModelScope.launch {
             settingsRepo.saveRoutingUrl(cleanUrl)
+            settingsRepo.saveTomTomApiKey(cleanKey)
             settingsRepo.saveVehicleMode(vehicleMode)
             settingsRepo.saveCarFallback(carFallback)
             settingsRepo.saveCameraWarnings(cameraWarnings)
@@ -1251,6 +1494,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settingsRepo.saveTankpoolPois(tankpoolPois)
             settingsRepo.saveHeightWarnings(heightWarnings)
             settingsRepo.saveMapStyleMode(mapStyleMode)
+        }
+        if (cleanKey != wasTomTomKey) {
+            // Neuer Key: beim naechsten Fix sofort neu abfragen.
+            lastTomtomFetchAt = 0L
+            lastTomtomCenter = null
+            lastTomtomKey = null
+            if (cleanKey.isEmpty()) {
+                tomtomWarnings = emptyList()
+                publishTraffic(fresh = false)
+            } else {
+                _state.value.location?.let { maybeFetchTomTomTraffic(it) }
+            }
         }
         when {
             !cameraWarnings -> _state.update {
@@ -1272,14 +1527,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 lastRoadworksCenter = null
                 lastTrafficFetchAt = 0L
                 lastRoadworksFetchAt = 0L
+                lastTomtomCenter = null
+                lastTomtomFetchAt = 0L
+                lastTomtomKey = null
             }
         }
         when {
-            !truckPois -> _state.update { it.copy(truckPois = emptyList()) }
+            !truckPois -> {
+                officialParkingRoads = emptySet()
+                officialParkingPois = emptyList()
+                _state.update { it.copy(truckPois = emptyList()) }
+            }
 
             !wasPois || tankpoolPois != wasTankpool -> {
                 lastPoiCenter = null
                 lastPoiFetchAt = 0L
+                maybeFetchOfficialParking(autobahnRoadsIn(_state.value.route))
                 _state.value.location?.let { publishPois(it) }
             }
         }
@@ -1478,6 +1741,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private companion object {
+        /** Autobahnen, die in den Manoevern einer Route vorkommen. */
+        internal fun autobahnRoadsIn(route: RouteResult?): List<String> {
+            if (route == null) return emptyList()
+            val texts = route.maneuvers.flatMap { maneuver ->
+                maneuver.streetNames + maneuver.sign?.branch?.map { it.text }.orEmpty()
+            }
+            return texts.mapNotNull { AutobahnService.normalizeRoad(it) }.distinct()
+        }
+
         /** Tag/Nacht-Kartenstil regelmaessig neu pruefen (auch im Stand). */
         const val MAP_STYLE_REFRESH_MS = 5 * 60_000L
 
@@ -1555,6 +1827,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         /** Baustellen erst nach dieser Strecke neu laden (Landstrassen, OSM). */
         const val ROADWORKS_REFRESH_DISTANCE_M = 3_000.0
+
+        /**
+         * TomTom hoechstens alle 15 Minuten abfragen, um das kostenlose
+         * Kontingent zu schonen.
+         */
+        const val TOMTOM_MIN_INTERVAL_MS = 15 * 60_000L
+
+        /** TomTom erst nach dieser Strecke neu abfragen. */
+        const val TOMTOM_REFRESH_DISTANCE_M = 10_000.0
+
+        /** Maximale Ausdehnung der Routen-Bounding-Box in Grad (~60 km). */
+        const val TOMTOM_MAX_BBOX_SPAN_DEG = 0.6
+
+        /** Rand um die Routen-Bounding-Box in Grad. */
+        const val TOMTOM_BBOX_PADDING_DEG = 0.02
+
+        /** Radius des TomTom-Umkreises ohne (passende) Route in Grad. */
+        const val TOMTOM_AREA_RADIUS_DEG = 0.15
+
+        /** Verkehrsliste erst nach dieser Strecke neu berechnen. */
+        const val TRAFFIC_LIST_REFRESH_DISTANCE_M = 1_000.0
+
+        /** Hoechstzahl der Autobahnen, fuer die Parkplaetze geladen werden. */
+        const val MAX_OFFICIAL_PARKING_ROADS = 6
+
+        /** Offizielle Parkplaetze ohne Route im Umkreis anzeigen. */
+        const val OFFICIAL_PARKING_RADIUS_M = 60_000.0
+
+        /** Maximaler Abstand offizieller Parkplaetze zur Route. */
+        const val OFFICIAL_PARKING_ROUTE_TOLERANCE_M = 3_000.0
+
+        /** Abstand, ab dem ein OSM-Parkplatz als Dublette gilt. */
+        const val OFFICIAL_PARKING_DUPLICATE_M = 120.0
 
         /** Mindestpause zwischen zwei LKW-Punkt-Abfragen. */
         const val POI_MIN_INTERVAL_MS = 180_000L

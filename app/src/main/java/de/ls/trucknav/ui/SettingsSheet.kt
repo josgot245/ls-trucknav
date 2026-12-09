@@ -70,6 +70,7 @@ fun SettingsSheet(
     var avoidTolls by remember { mutableStateOf(state.profile.avoidTolls) }
     var avoidHighways by remember { mutableStateOf(state.profile.avoidHighways) }
     var routingUrl by remember { mutableStateOf(state.routingUrl) }
+    var tomtomApiKey by remember { mutableStateOf(state.tomtomApiKey) }
     var carFallback by remember { mutableStateOf(state.carFallback) }
     var voice by remember { mutableStateOf(state.voiceEnabled) }
     var cameraWarnings by remember { mutableStateOf(state.cameraWarnings) }
@@ -191,6 +192,23 @@ fun SettingsSheet(
                 },
             )
 
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = tomtomApiKey,
+                onValueChange = { tomtomApiKey = it.trim() },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("TomTom-API-Key (optional)") },
+                singleLine = true,
+                supportingText = {
+                    Text(
+                        text = "Ergänzt bundesweite Verkehrsmeldungen auch auf Bundes- und Landstraßen. " +
+                            "Ohne Key bleiben Autobahn GmbH und OpenStreetMap aktiv. Das kostenlose " +
+                            "TomTom-Kontingent wird geschont (Abfrage höchstens alle 15 Minuten).",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                },
+            )
+
             Spacer(Modifier.height(6.dp))
             SwitchRow(
                 title = "PKW-Route als Ausweichlösung",
@@ -212,13 +230,13 @@ fun SettingsSheet(
             )
             SwitchRow(
                 title = "Verkehrsmeldungen",
-                subtitle = "Stau, Sperrungen, Baustellen auf Autobahnen (Autobahn GmbH)",
+                subtitle = "Stau, Sperrungen, Baustellen – Autobahn GmbH, optional TomTom bundesweit",
                 checked = trafficWarnings,
                 onCheckedChange = { trafficWarnings = it },
             )
             SwitchRow(
                 title = "LKW-Punkte anzeigen",
-                subtitle = "Parkplätze, Raststätten, LKW-Tankstellen (OpenStreetMap)",
+                subtitle = "Parkplätze, Raststätten, LKW-Tankstellen – inkl. offizieller Autobahn-Parkplätze",
                 checked = truckPois,
                 onCheckedChange = { truckPois = it },
             )
@@ -280,6 +298,7 @@ fun SettingsSheet(
                         profile,
                         AppOptions(
                             routingUrl = routingUrl,
+                            tomtomApiKey = tomtomApiKey,
                             vehicleMode = vehicleMode,
                             carFallback = carFallback,
                             voiceEnabled = voice,

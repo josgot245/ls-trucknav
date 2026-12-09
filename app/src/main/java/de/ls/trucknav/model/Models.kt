@@ -130,7 +130,7 @@ data class SpeedCamera(
     val name: String?,
 )
 
-/** Art einer Verkehrsmeldung der Autobahn GmbH. */
+/** Art einer Verkehrsmeldung. */
 enum class TrafficKind {
     /** Verkehrsmeldung (Stau, stockender Verkehr, Unfall …). */
     TRAFFIC,
@@ -142,9 +142,22 @@ enum class TrafficKind {
     ROADWORKS,
 }
 
+/** Herkunft einer Verkehrsmeldung (fuer die Quellenangabe in der App). */
+enum class TrafficSource {
+    /** Autobahn GmbH (verkehr.autobahn.de), nur Bundesautobahnen. */
+    AUTOBAHN,
+
+    /** TomTom Traffic (optional mit eigenem API-Key), bundesweit. */
+    TOMTOM,
+
+    /** OpenStreetMap (Baustellen abseits der Autobahn, best-effort). */
+    OSM,
+}
+
 /**
- * Eine Verkehrsmeldung von der Autobahn GmbH (verkehr.autobahn.de).
- * Gilt nur fuer Bundesautobahnen.
+ * Eine Verkehrsmeldung von der Autobahn GmbH (verkehr.autobahn.de) oder –
+ * bei gesetztem API-Key – von TomTom. TomTom deckt zusaetzlich Bundes- und
+ * Landstrassen ab.
  */
 data class TrafficWarning(
     val id: String,
@@ -163,12 +176,17 @@ data class TrafficWarning(
      * Gegenrichtung ausblenden.
      */
     val headingDeg: Double? = null,
+    /** Quelle der Meldung. */
+    val source: TrafficSource = TrafficSource.AUTOBAHN,
 )
 
-/** Art eines LKW-relevanten Punktes aus OpenStreetMap. */
+/** Art eines LKW-relevanten Punktes. */
 enum class TruckPoiKind {
-    /** LKW-Parkplatz. */
+    /** LKW-Parkplatz aus OpenStreetMap. */
     PARKING,
+
+    /** Offizieller LKW-Parkplatz der Autobahn GmbH (mit Kapazitaet). */
+    PARKING_OFFICIAL,
 
     /** Raststaette / Autohof. */
     REST,
@@ -186,8 +204,12 @@ data class TruckPoi(
     val point: GeoPoint,
     val name: String?,
     val kind: TruckPoiKind,
-    /** Anschrift (nur bei Tankpool24-Stationen, aus der offiziellen Liste). */
+    /** Anschrift bzw. Richtungsangabe (aus der jeweiligen Quelle). */
     val address: String? = null,
+    /** LKW-Stellplaetze (nur offizielle Autobahn-Parkplaetze). */
+    val capacity: Int? = null,
+    /** Ausstattung (nur offizielle Autobahn-Parkplaetze). */
+    val amenities: List<String> = emptyList(),
 )
 
 /** Eine Durchfahrtshoehen-Beschraenkung aus OpenStreetMap. */

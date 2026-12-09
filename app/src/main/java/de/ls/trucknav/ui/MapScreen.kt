@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.TurnSharpLeft
 import androidx.compose.material.icons.filled.TurnSharpRight
 import androidx.compose.material.icons.filled.TurnSlightLeft
 import androidx.compose.material.icons.filled.TurnSlightRight
+import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.filled.UTurnLeft
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
@@ -111,6 +112,7 @@ import de.ls.trucknav.model.RoadClass
 import de.ls.trucknav.model.RoadRef
 import de.ls.trucknav.model.SpeedCamera
 import de.ls.trucknav.model.TrafficKind
+import de.ls.trucknav.model.TrafficSource
 import de.ls.trucknav.model.TrafficWarning
 import de.ls.trucknav.model.TruckPoi
 import de.ls.trucknav.model.TruckPoiKind
@@ -393,6 +395,7 @@ fun MapScreen(viewModel: MainViewModel = viewModel()) {
                     onStop = viewModel::stopNavigation,
                     onToggleVoice = viewModel::toggleVoice,
                     onRecenter = { recenterSignal++ },
+                    onTraffic = viewModel::openTrafficList,
                 )
 
                 state.route != null -> RouteCard(
@@ -401,6 +404,8 @@ fun MapScreen(viewModel: MainViewModel = viewModel()) {
                     onClear = viewModel::clearDestination,
                     onToggleFavorite = viewModel::toggleFavorite,
                     onSelectRoute = viewModel::selectRoute,
+                    onOpenTraffic = viewModel::openTrafficList,
+                    compact = compactHeight,
                 )
 
                 state.destination != null && state.routeError != null -> ErrorCard(
@@ -465,6 +470,13 @@ fun MapScreen(viewModel: MainViewModel = viewModel()) {
             )
         }
 
+        if (state.showTrafficList) {
+            TrafficListSheet(
+                state = state,
+                onDismiss = viewModel::closeTrafficList,
+            )
+        }
+
         if (state.showSettings) {
             SettingsSheet(
                 state = state,
@@ -472,6 +484,7 @@ fun MapScreen(viewModel: MainViewModel = viewModel()) {
                     viewModel.saveProfile(profile)
                     viewModel.saveAppSettings(
                         routingUrl = options.routingUrl,
+                        tomtomApiKey = options.tomtomApiKey,
                         vehicleMode = options.vehicleMode,
                         carFallback = options.carFallback,
                         cameraWarnings = options.cameraWarnings,
@@ -1058,17 +1071,19 @@ private fun RouteCard(
     onClear: () -> Unit,
     onToggleFavorite: (Place) -> Unit,
     onSelectRoute: (Int) -> Unit,
+    onOpenTraffic: () -> Unit,
+    compact: Boolean,
 ) {
     val route = state.route ?: return
     val destination = state.destination
     val isFavorite = destination != null && state.favorites.any { it == destination }
     Surface(
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(if (compact) 20.dp else 26.dp),
         color = AppSurface,
         shadowElevation = 12.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
+        Column(modifier = Modifier.padding(if (compact) 14.dp else 18.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -1107,12 +1122,16 @@ private fun RouteCard(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = formatDistance(route.distance),
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = if (compact) {
+                        MaterialTheme.typography.headlineSmall
+                    } else {
+                        MaterialTheme.typography.headlineMedium
+                    },
                     fontWeight = FontWeight.Bold,
                     color = AppText,
                 )
@@ -1132,32 +1151,62 @@ private fun RouteCard(
             }
 
             if (state.routeOptions.size > 1) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
                 Text(
                     text = "Routenvorschläge",
                     style = MaterialTheme.typography.labelLarge,
                     color = AppTextMuted,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(if (compact) 6.dp else 8.dp))
                 // Feste Reihenfolge: schnellste, kuerzeste, dann Alternativen.
                 // Der Originalindex bleibt in [RouteOptionEntry.index] erhalten,
                 // damit die Auswahl (selectedRouteIndex) stimmt.
                 val entries = labelRouteOptions(state.routeOptions)
-                entries.forEachIndexed { position, entry ->
-                    RouteOptionRow(
-                        label = entry.label,
-                        distance = entry.route.distance,
-                        time = entry.route.time,
-                        active = entry.index == state.selectedRouteIndex,
-                        onClick = { onSelectRoute(entry.index) },
-                    )
-                    if (position != entries.lastIndex) {
-                        Spacer(Modifier.height(6.dp))
+                if (compact) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        entries.forEach { entry ->
+                            CompactRouteOption(
+                                label = entry.label,
+                                distance = entry.route.distance,
+                                time = entry.route.time,
+                                active = entry.index == state.selectedRouteIndex,
+                                onClick = { onSelectRoute(entry.index) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                } else {
+                    entries.forEachIndexed { position, entry ->
+                        RouteOptionRow(
+                            label = entry.label,
+                            distance = entry.route.distance,
+                            time = entry.route.time,
+                            active = entry.index == state.selectedRouteIndex,
+                            onClick = { onSelectRoute(entry.index) },
+                        )
+                        if (position != entries.lastIndex) {
+                            Spacer(Modifier.height(6.dp))
+                        }
                     }
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            if (state.trafficEnabled && state.trafficWarnings.isNotEmpty()) {
+                Spacer(Modifier.height(if (compact) 8.dp else 10.dp))
+                OutlinedButton(
+                    onClick = onOpenTraffic,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (compact) 42.dp else 48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Filled.Traffic, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Verkehrsmeldungen auf der Route")
+                }
+            }
+
+            Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
             Text(
                 text = if (state.vehicleMode == VehicleMode.CAR) {
                     "PKW-Modus"
@@ -1173,14 +1222,14 @@ private fun RouteCard(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = onStart,
                     modifier = Modifier
                         .weight(1f)
-                        .height(54.dp),
+                        .height(if (compact) 46.dp else 54.dp),
                     shape = RoundedCornerShape(16.dp),
                 ) {
                     Icon(Icons.Filled.PlayArrow, contentDescription = null)
@@ -1189,14 +1238,14 @@ private fun RouteCard(
                 }
                 OutlinedButton(
                     onClick = onClear,
-                    modifier = Modifier.height(54.dp),
+                    modifier = Modifier.height(if (compact) 46.dp else 54.dp),
                     shape = RoundedCornerShape(16.dp),
                 ) {
                     Text("Verwerfen")
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(if (compact) 6.dp else 8.dp))
             Text(
                 text = "Karten- und Routendaten: OpenStreetMap. Beschilderung hat Vorrang.",
                 style = MaterialTheme.typography.labelSmall,
@@ -1210,6 +1259,57 @@ private fun RouteCard(
  * Eine Zeile in der Liste der Routenvorschlaege: aktive Route in Dunkelrot,
  * Ausweichrouten in Hellrot. Tippen waehlt die Route aus.
  */
+/**
+ * Kompakte Routenvorschlags-Kachel fuer das Querformat: drei Vorschlaege
+ * nebeneinander, damit die Karte nicht zugebaut wird.
+ */
+@Composable
+private fun CompactRouteOption(
+    label: String,
+    distance: Double,
+    time: Double,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = if (active) AppPrimary else AppRouteAlternate
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (active) AppPrimary.copy(alpha = 0.16f) else AppSurfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(if (active) 2.dp else 1.dp, accent),
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(accent)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = AppText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = "${formatDistance(distance)} · ${formatDuration(time)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (active) AppText else AppTextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 @Composable
 private fun RouteOptionRow(
     label: String,
@@ -1217,8 +1317,7 @@ private fun RouteOptionRow(
     time: Double,
     active: Boolean,
     onClick: () -> Unit,
-) {
-    val accent = if (active) AppPrimary else AppRouteAlternate
+) {    val accent = if (active) AppPrimary else AppRouteAlternate
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (active) AppPrimary.copy(alpha = 0.16f) else AppSurfaceVariant.copy(alpha = 0.5f),
@@ -1261,6 +1360,7 @@ private fun NavDashboard(
     onStop: () -> Unit,
     onToggleVoice: () -> Unit,
     onRecenter: () -> Unit,
+    onTraffic: () -> Unit,
 ) {
     val nav = state.nav
     Surface(
@@ -1326,6 +1426,13 @@ private fun NavDashboard(
                     Icon(Icons.Filled.Close, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("Navigation beenden")
+                }
+                if (state.trafficEnabled && state.trafficWarnings.isNotEmpty()) {
+                    RoundIconButton(
+                        imageVector = Icons.Filled.Traffic,
+                        contentDescription = "Verkehrsmeldungen auf der Route",
+                        onClick = onTraffic,
+                    )
                 }
                 RoundIconButton(
                     imageVector = if (state.voiceEnabled) {
@@ -1408,6 +1515,26 @@ private fun PoiInfoCard(
                     )
                 }
             }
+            if (poi.kind == TruckPoiKind.PARKING_OFFICIAL) {
+                Spacer(Modifier.height(10.dp))
+                if (poi.capacity != null) {
+                    Text(
+                        text = "LKW-Stellplätze: ${poi.capacity}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppText,
+                    )
+                }
+                if (poi.amenities.isNotEmpty()) {
+                    Text(
+                        text = poi.amenities.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppTextMuted,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             Spacer(Modifier.height(12.dp))
             Button(
                 onClick = onRoute,
@@ -1427,6 +1554,7 @@ private fun PoiInfoCard(
 /** Anzeigename der Punkt-Art, wenn kein eigener Name vorliegt. */
 private fun poiKindLabel(kind: TruckPoiKind): String = when (kind) {
     TruckPoiKind.PARKING -> "LKW-Parkplatz"
+    TruckPoiKind.PARKING_OFFICIAL -> "Offizieller LKW-Parkplatz"
     TruckPoiKind.REST -> "Raststätte"
     TruckPoiKind.FUEL -> "Tankstelle"
     TruckPoiKind.TANKPOOL24 -> "Tankpool24-Station"
@@ -1483,6 +1611,7 @@ private fun TrafficWarningBanner(warning: TrafficWarning, distance: Double) {
         if (warning.delayMinutes != null && warning.delayMinutes > 0) {
             append(" · +${warning.delayMinutes} min")
         }
+        append(" · ${trafficSourceLabel(warning.source)}")
     }
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -1516,9 +1645,15 @@ private fun TrafficWarningBanner(warning: TrafficWarning, distance: Double) {
     }
 }
 
+/** Anzeigename der Verkehrsquelle. */
+internal fun trafficSourceLabel(source: TrafficSource): String = when (source) {
+    TrafficSource.AUTOBAHN -> "Autobahn GmbH"
+    TrafficSource.TOMTOM -> "TomTom"
+    TrafficSource.OSM -> "OpenStreetMap"
+}
+
 @Composable
-private fun HeightWarningBanner(restriction: HeightRestriction, distance: Double) {
-    val height = String.format(java.util.Locale.GERMANY, "%.2f", restriction.maxHeightM)
+private fun HeightWarningBanner(restriction: HeightRestriction, distance: Double) {    val height = String.format(java.util.Locale.GERMANY, "%.2f", restriction.maxHeightM)
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = AppSurface,

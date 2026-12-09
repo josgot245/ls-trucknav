@@ -3,6 +3,8 @@ package de.ls.trucknav.net
 import de.ls.trucknav.model.GeoPoint
 import de.ls.trucknav.model.TrafficKind
 import de.ls.trucknav.model.TrafficWarning
+import de.ls.trucknav.model.TruckPoi
+import de.ls.trucknav.model.TruckPoiKind
 import de.ls.trucknav.util.bearingDegrees
 import de.ls.trucknav.util.distanceMeters
 import kotlinx.coroutines.CancellationException
@@ -41,6 +43,31 @@ class AutobahnService(private val client: OkHttpClient = Http.client) {
             val roadworks = async { fetch(id, "roadworks", TrafficKind.ROADWORKS) }
             val parts = listOf(traffic.await(), closure.await(), roadworks.await())
             if (parts.all { it == null }) null else parts.filterNotNull().flatten()
+        }
+    }
+
+    /**
+     * Offizielle LKW-Parkplaetze einer Bundesautobahn inklusive Kapazitaet und
+     * Ausstattung.
+     *
+     * @param road Autobahn-Kennung wie "A7" (aus dem Strassennamen).
+     * @return Parkplaetze oder `null`, wenn die Abfrage fehlgeschlagen ist.
+     */
+    suspend fun parkingLorry(road: String): List<TruckPoi>? = withContext(Dispatchers.IO) {
+        val id = normalizeRoad(road) ?: return@withContext null
+        val request = Request.Builder()
+            .url("$BASE/$id/services/parking_lorry")
+            .header("User-Agent", Http.USER_AGENT)
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@withContext null
+                parseParking(response.body?.string().orEmpty())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
         }
     }
 
@@ -115,12 +142,71 @@ class AutobahnService(private val client: OkHttpClient = Http.client) {
         }
 
         /**
+         * Liest die offiziellen LKW-Parkplaetze aus `parking_lorry`.
+         * `description` enthaelt u. a. "LKW Stellplätze: 30"; die
+         * `lorryParkingFeatureIcons` liefern die Ausstattung als Klartext.
+         */
+        internal fun parseParking(body: String): List<TruckPoi>? {
+            val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+                ?: return null
+            val array = root["parking_lorry"]?.jsonArray ?: return emptyList()
+
+            return array.mapNotNull { element ->
+                val obj = element.jsonObject
+                val identifier = obj.stringOrNull("identifier") ?: return@mapNotNull null
+                val coord = obj["coordinate"]?.jsonObject ?: return@mapNotNull null
+                val lat = coord.doubleOrNull("lat") ?: return@mapNotNull null
+                val lon = coord.doubleOrNull("long") ?: return@mapNotNull null
+
+                val description = obj["description"]?.jsonArray
+                    ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                    .orEmpty()
+                val amenities = obj["lorryParkingFeatureIcons"]?.jsonArray
+                    ?.mapNotNull { icon ->
+                        (icon as? JsonObject)?.stringOrNull("description")?.trim()?.takeIf { it.isNotBlank() }
+                    }
+                    .orEmpty()
+                    .distinct()
+
+                val title = obj.stringOrNull("title")?.trim()?.takeIf { it.isNotBlank() }
+                val subtitle = obj.stringOrNull("subtitle")?.trim()?.takeIf { it.isNotBlank() }
+
+                TruckPoi(
+                    id = stableId(identifier),
+                    point = GeoPoint(lat, lon),
+                    name = subtitle ?: title ?: "LKW-Parkplatz",
+                    kind = TruckPoiKind.PARKING_OFFICIAL,
+                    address = title,
+                    capacity = lorryCapacity(description),
+                    amenities = amenities,
+                )
+            }
+        }
+
+        /** Liest "LKW Stellplätze: 30" aus der Beschreibungsliste. */
+        internal fun lorryCapacity(description: List<String>): Int? =
+            description.firstOrNull { it.contains("LKW", ignoreCase = true) }
+                ?.substringAfter(':', "")
+                ?.trim()
+                ?.takeWhile { it.isDigit() }
+                ?.toIntOrNull()
+
+        /** Stabile positive 64-Bit-Kennung aus einer Text-ID (FNV-1a). */
+        internal fun stableId(text: String): Long {
+            var hash = -3750763034362895579L
+            for (ch in text) {
+                hash = hash xor ch.code.toLong()
+                hash *= 1099511628211L
+            }
+            return hash and Long.MAX_VALUE
+        }
+
+        /**
          * Fahrtrichtung des betroffenen Abschnitts aus der GeoJSON-Linie der
          * Meldung. Nur bei ausreichender Laenge, sonst ist die Richtung zu
          * unzuverlaessig.
          */
-        private fun headingOf(obj: JsonObject): Double? {
-            val coords = obj["geometry"]?.jsonObject?.get("coordinates")?.jsonArray ?: return null
+        private fun headingOf(obj: JsonObject): Double? {            val coords = obj["geometry"]?.jsonObject?.get("coordinates")?.jsonArray ?: return null
             val points = coords.mapNotNull { element ->
                 val pair = element as? JsonArray ?: return@mapNotNull null
                 val lon = (pair.getOrNull(0) as? JsonPrimitive)

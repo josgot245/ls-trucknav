@@ -1,9 +1,10 @@
 # LS TruckNav
 
 Firmeninterne LKW-Navigations-App für Android. Karte, Adresssuche, LKW-Routing
-mit Fahrzeugprofil und Sprachansagen – ohne eigenen Server, ohne API-Key.
+mit Fahrzeugprofil und Sprachansagen – ohne eigenen Server. Alle Datenquellen
+sind kostenlos; TomTom-Verkehr ist optional und benötigt einen eigenen Key.
 
-**Version:** 0.6.4
+**Version:** 0.6.5
 
 ---
 
@@ -43,14 +44,22 @@ mit Fahrzeugprofil und Sprachansagen – ohne eigenen Server, ohne API-Key.
 - **Symbole auf der Karte** statt einfarbiger Punkte: Ziel, Blitzer,
   Verkehrsmeldungen, LKW-POIs und Durchfahrtshöhen haben eigene Piktogramme
   (zur Laufzeit gezeichnet, keine Bilddateien)
-- **Live-Verkehr** von der Autobahn GmbH (kostenlos, ohne Key): Stau,
-  stockender Verkehr, Sperrungen und Baustellen auf Autobahnen – als
-  Hinweisbanner und Markierung auf der Karte. Meldungen der Gegenrichtung
-  werden anhand der Abschnittsrichtung ausgeblendet. Abseits der Autobahn
-  werden Baustellen ergänzend aus OpenStreetMap geladen (best-effort)
+- **Live-Verkehr** aus mehreren Quellen: von der **Autobahn GmbH** (kostenlos,
+  ohne Key) Stau, stockender Verkehr, Sperrungen und Baustellen auf
+  Autobahnen; abseits der Autobahn ergänzend Baustellen aus OpenStreetMap
+  (best-effort). Mit hinterlegtem **TomTom-API-Key** (optional) kommen
+  bundesweite Meldungen auch auf Bundes- und Landstraßen hinzu. Angezeigt
+  werden die Meldungen als Hinweisbanner, Marker auf der Karte (nur im
+  Umfeld der Route) und in einer **Verkehrsliste entlang der Route** – in
+  Fahrtrichtung sortiert, mit Reststrecke, Verzögerung, Quelle und
+  **„Stand: HH:mm“**. Meldungen der Gegenrichtung werden anhand der
+  Abschnittsrichtung ausgeblendet; gleiche Meldungen aus mehreren Quellen
+  werden zusammengeführt
 - **LKW-POIs** (abschaltbar): LKW-Parkplätze, Raststätten/Autohöfe und
-  LKW-taugliche Tankstellen aus OpenStreetMap. Optional zusätzlich die
-  offiziellen **Tankpool24**-Stationen (einmalig geladen, danach offline):
+  LKW-taugliche Tankstellen aus OpenStreetMap. Zusätzlich die **offiziellen
+  LKW-Parkplätze der Autobahn GmbH** entlang der Route inklusive
+  **Stellplatzanzahl und Ausstattung** (Toiletten, Gaststätte usw.). Optional
+  die offiziellen **Tankpool24**-Stationen (einmalig geladen, danach offline):
   eigener Marker mit dem Tankpool24-Logo, Stationsname als Beschriftung
   unter dem Marker (ab Zoomstufe 12) und Info-Karte mit Name, Anschrift und
   Knopf **„Route dorthin"** beim Antippen
@@ -84,7 +93,7 @@ mit Fahrzeugprofil und Sprachansagen – ohne eigenen Server, ohne API-Key.
 
 ## Installation auf dem Handy
 
-1. `LS-TruckNav-0.6.4.apk` auf das Gerät kopieren (USB, Cloud, Messenger).
+1. `LS-TruckNav-0.6.5.apk` auf das Gerät kopieren (USB, Cloud, Messenger).
 2. Datei antippen → „Installieren“. Falls gefragt: „Unbekannte Quellen“ für den
    Dateimanager erlauben.
 3. Beim ersten Start **Standortberechtigung** erteilen.
@@ -92,7 +101,7 @@ mit Fahrzeugprofil und Sprachansagen – ohne eigenen Server, ohne API-Key.
 Alternativ per USB-Debugging:
 
 ```powershell
-adb install -r "C:\Users\joshu\Documents\Standardprojekt\LSTruckNav\LS-TruckNav-0.6.4.apk"
+adb install -r "C:\Users\joshu\Documents\Standardprojekt\LSTruckNav\LS-TruckNav-0.6.5.apk"
 ```
 
 Voraussetzung: Android 10 oder neuer.
@@ -111,6 +120,7 @@ Voraussetzung: Android 10 oder neuer.
 | Sprache an/aus | Lautsprecher-Symbol unten |
 | Karte zentrieren | Zielscheiben-Symbol unten |
 | Tankpool24-Stationen in der Nähe | Tankpool24-Symbol am rechten Rand (unter Kompass/Zoom) |
+| Verkehrsmeldungen auf der Route | Schaltfläche „Verkehrsmeldungen auf der Route“ in der Routenkarte bzw. Verkehrs-Symbol während der Navigation |
 | Navigation beenden | „Navigation beenden“ |
 
 Während die App geöffnet ist, bleibt der Bildschirm an – nicht nur während der
@@ -182,6 +192,12 @@ Navigation.
   sind unvollständig, können veraltet sein und sind keine amtliche Auskunft.
   Es gibt keine Garantie, dass ein Blitzer erkannt wird; die Anzeige ist nur
   eine Unterstützung. Beschilderung und Verkehrsregeln haben immer Vorrang.
+- **Verkehrsmeldungen** sind eine Momentaufnahme und können fehlen oder
+  veraltet sein. Die Autobahn-GmbH-Daten decken nur Bundesautobahnen ab.
+  TomTom ist optional: Der Key wird lokal gespeichert, das kostenlose
+  Kontingent ist begrenzt (die App fragt höchstens alle 15 Minuten ab) und es
+  gelten die Nutzungsbedingungen von TomTom. Ohne Key bleibt die
+  Verkehrslage auf Autobahnen und OSM-Baustellen beschränkt.
 - Die App benötigt eine Internetverbindung (Karte, Suche, Routing, Tempolimit,
   Blitzer). Offline-Karten sind noch nicht enthalten.
 
@@ -200,7 +216,8 @@ Navigation.
 | Tempolimit | Valhalla `trace_attributes` (Map-Matching, `edge.speed_limit`) |
 | Blitzer | OpenStreetMap über Overpass API (`highway=speed_camera`) |
 | LKW-POIs & Durchfahrtshöhen | OpenStreetMap über Overpass API |
-| Live-Verkehr | Autobahn App API (`verkehr.autobahn.de`, kein Key) |
+| Live-Verkehr | Autobahn App API (`verkehr.autobahn.de`, kein Key); optional TomTom Traffic (eigener Key), OpenStreetMap-Baustellen |
+| Offizielle LKW-Parkplätze | Autobahn App API (`parking_lorry`, kein Key) |
 | Tag/Nacht | NOAA-Sonnenstandsberechnung nach Standort |
 | Standort | Android LocationManager, gefiltert und geglättet (kein Google Play Services nötig) |
 | Sprache | Android TextToSpeech, deutsch |
@@ -245,7 +262,7 @@ Oder einfach:
 ```
 
 Das Skript baut die Release-Variante (mit Debug-Key signiert, intern
-installierbar) und kopiert sie als `LS-TruckNav-0.6.4.apk` ins Projektverzeichnis.
+installierbar) und kopiert sie als `LS-TruckNav-0.6.5.apk` ins Projektverzeichnis.
 
 ### App-Icon
 
@@ -278,7 +295,7 @@ app/src/main/java/de/ls/trucknav/
 ├── location/        LocationTracker, LocationFilter, LocationSmoother
 ├── model/           GeoPoint, Place, Maneuver, RouteResult, SpeedCamera
 ├── nav/             RouteGeometry (Snapping), NavigationEngine
-├── net/             ValhallaApi, PhotonApi, SpeedLimitService, SpeedCameraService, UpdateService, Http
+├── net/             ValhallaApi, PhotonApi, SpeedLimitService, SpeedCameraService, TomTomTrafficService, UpdateService, Http
 ├── tts/             SpeechPlayer
 ├── ui/              MapScreen, Such- und Einstellungs-Sheets, Update-Dialog, Theme
 │   ├── components/  StVO-Schilder (Tempolimit 274, Warndreieck 101)
@@ -294,9 +311,8 @@ app/src/main/java/de/ls/trucknav/
 ## Nächste Ausbaustufen
 
 1. **Eigener Valhalla-Server** (Docker) – stabile Routing-Ergebnisse, keine Rate-Limits.
-2. **LKW-Parkplätze, Raststätten, Tankstellen** als POIs entlang der Route.
-3. **Offline-Karten** und Offline-Routing für Regionen.
-4. **Umleitungen / Verkehr** über Valhalla `exclude_locations` oder Traffic-Daten.
-5. **Lenk- und Ruhezeiten** – Anbindung an die vorhandenen Tools
+2. **Offline-Karten** und Offline-Routing – ausschließlich für **Europa**.
+3. **Umleitungen / Verkehr** über Valhalla `exclude_locations` (Stau umfahren).
+4. **Lenk- und Ruhezeiten** – Anbindung an die vorhandenen Tools
    (`Fahrerkarte`, `Spesen`) wäre naheliegend.
-6. **Fahrtenbuch** und Export der gefahrenen Strecken.
+5. **Fahrtenbuch** und Export der gefahrenen Strecken.

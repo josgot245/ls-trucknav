@@ -3,6 +3,7 @@ package de.ls.trucknav.net
 import de.ls.trucknav.model.GeoPoint
 import de.ls.trucknav.model.HeightRestriction
 import de.ls.trucknav.model.TrafficKind
+import de.ls.trucknav.model.TrafficSource
 import de.ls.trucknav.model.TrafficWarning
 import de.ls.trucknav.model.TruckPoi
 import de.ls.trucknav.model.TruckPoiKind
@@ -86,6 +87,7 @@ class TruckInfoService(private val client: OkHttpClient = Http.slowClient) {
                 averageSpeedKmh = null,
                 delayMinutes = null,
                 jam = false,
+                source = TrafficSource.OSM,
             )
         }.distinctBy { it.id }
     }

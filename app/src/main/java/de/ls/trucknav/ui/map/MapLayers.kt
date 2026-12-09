@@ -104,6 +104,13 @@ object MapLayers {
     private const val HEIGHT_ROUTE_TOLERANCE_M = 40.0
 
     /**
+     * Maximaler Abstand einer Verkehrsmeldung zur Route, damit sie auf der
+     * Karte erscheint. Muss zu `MainViewModel.TRAFFIC_ROUTE_TOLERANCE_M`
+     * passen.
+     */
+    private const val TRAFFIC_ROUTE_TOLERANCE_M = 60.0
+
+    /**
      * Registriert den Richtungspfeil als Bild im Stil. Muss vor [install]
      * aufgerufen werden, da die Symbol-Ebene das Bild referenziert.
      */
@@ -152,6 +159,8 @@ object MapLayers {
         lastDestination = null
         lastCameras = null
         lastTraffic = null
+        lastTrafficIn = null
+        lastTrafficRoute = null
         lastPois = null
         lastHeights = null
         lastHeightsIn = null
@@ -243,6 +252,7 @@ object MapLayers {
                     Expression.match(
                         Expression.get(KIND_PROPERTY),
                         Expression.literal("parking"), Expression.literal(MapIconFactory.PARKING),
+                        Expression.literal("parking_official"), Expression.literal(MapIconFactory.PARKING),
                         Expression.literal("rest"), Expression.literal(MapIconFactory.REST),
                         Expression.literal("fuel"), Expression.literal(MapIconFactory.FUEL),
                         Expression.literal("tankpool24"), Expression.literal(MapIconFactory.TANKPOOL24),
@@ -394,7 +404,7 @@ object MapLayers {
         // naechsten Frame wieder zurueck (sichtbares "Blinken").
         setPoint(style, DEST_SOURCE, state.destination?.point)
         setCameras(style, if (state.cameraWarnings) state.cameras else emptyList())
-        setTraffic(style, state.trafficWarnings)
+        setTraffic(style, state.trafficWarnings, state.route?.points)
         setPois(style, if (state.truckPoisEnabled) state.truckPois else emptyList())
         // Sobald eine Route berechnet ist, werden nur Hoehen auf der Route
         // angezeigt; sonst wuerden Bruecken abseits der Strecke als Warnung
@@ -412,6 +422,8 @@ object MapLayers {
     private var lastDestination: GeoPoint? = null
     private var lastCameras: List<SpeedCamera>? = null
     private var lastTraffic: List<TrafficWarning>? = null
+    private var lastTrafficIn: List<TrafficWarning>? = null
+    private var lastTrafficRoute: List<GeoPoint>? = null
     private var lastPois: List<TruckPoi>? = null
     private var lastHeights: List<HeightRestriction>? = null
 
@@ -504,15 +516,35 @@ object MapLayers {
         source.setGeoJson(FeatureCollection.fromFeatures(features))
     }
 
-    private fun setTraffic(style: org.maplibre.android.maps.Style, warnings: List<TrafficWarning>) {
-        if (warnings == lastTraffic) return
-        lastTraffic = warnings
+    /**
+     * Zeigt Verkehrsmeldungen. Ist eine Route vorhanden, erscheinen nur
+     * Meldungen im nahen Umfeld der Route. Die Filterung wird nur bei
+     * geaenderten Eingaben neu berechnet.
+     */
+    private fun setTraffic(
+        style: org.maplibre.android.maps.Style,
+        warnings: List<TrafficWarning>,
+        routePoints: List<GeoPoint>?,
+    ) {
+        if (warnings === lastTrafficIn && routePoints === lastTrafficRoute) return
+        lastTrafficIn = warnings
+        lastTrafficRoute = routePoints
+
+        val visible = if (routePoints == null || routePoints.size < 2) {
+            warnings
+        } else {
+            warnings.filter {
+                distanceToPolylineMeters(it.point, routePoints) <= TRAFFIC_ROUTE_TOLERANCE_M
+            }
+        }
+        if (visible == lastTraffic) return
+        lastTraffic = visible
         val source = style.getSourceAs<GeoJsonSource>(TRAFFIC_SOURCE) ?: return
-        if (warnings.isEmpty()) {
+        if (visible.isEmpty()) {
             source.setGeoJson(emptyCollection())
             return
         }
-        val features = warnings.map { warning ->
+        val features = visible.map { warning ->
             Feature.fromGeometry(Point.fromLngLat(warning.point.lon, warning.point.lat)).apply {
                 addStringProperty(
                     KIND_PROPERTY,
@@ -562,6 +594,7 @@ object MapLayers {
     /** Attributwert der Art im GeoJSON-Feature. */
     private fun kindId(kind: TruckPoiKind): String = when (kind) {
         TruckPoiKind.PARKING -> "parking"
+        TruckPoiKind.PARKING_OFFICIAL -> "parking_official"
         TruckPoiKind.REST -> "rest"
         TruckPoiKind.FUEL -> "fuel"
         TruckPoiKind.TANKPOOL24 -> "tankpool24"

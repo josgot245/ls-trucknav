@@ -18,6 +18,7 @@ data class AppSettings(
     val profile: TruckProfile = TruckProfile.DEFAULT,
     val vehicleMode: VehicleMode = VehicleMode.TRUCK,
     val routingUrl: String = SettingsRepository.DEFAULT_ROUTING_URL,
+    val tomtomApiKey: String = "",
     val carFallback: Boolean = true,
     val voiceEnabled: Boolean = true,
     val cameraWarnings: Boolean = true,
@@ -45,6 +46,7 @@ class SettingsRepository(private val context: Context) {
         val AVOID_HIGHWAYS = booleanPreferencesKey("profile_avoid_highways")
         val VEHICLE_MODE = stringPreferencesKey("vehicle_mode")
         val ROUTING_URL = stringPreferencesKey("routing_url")
+        val TOMTOM_API_KEY = stringPreferencesKey("tomtom_api_key")
         val CAR_FALLBACK = booleanPreferencesKey("car_fallback")
         val VOICE = booleanPreferencesKey("voice_enabled")
         val CAMERA_WARNINGS = booleanPreferencesKey("camera_warnings")
@@ -76,6 +78,7 @@ class SettingsRepository(private val context: Context) {
                 ?.let { name -> VehicleMode.entries.firstOrNull { it.name == name } }
                 ?: VehicleMode.TRUCK,
             routingUrl = p[Keys.ROUTING_URL]?.takeIf { it.isNotBlank() } ?: DEFAULT_ROUTING_URL,
+            tomtomApiKey = p[Keys.TOMTOM_API_KEY].orEmpty(),
             carFallback = p[Keys.CAR_FALLBACK] ?: true,
             voiceEnabled = p[Keys.VOICE] ?: true,
             cameraWarnings = p[Keys.CAMERA_WARNINGS] ?: true,
@@ -108,6 +111,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun saveRoutingUrl(url: String) {
         context.settingsStore.edit { p -> p[Keys.ROUTING_URL] = url }
+    }
+
+    suspend fun saveTomTomApiKey(key: String) {
+        context.settingsStore.edit { p -> p[Keys.TOMTOM_API_KEY] = key }
     }
 
     suspend fun saveVehicleMode(mode: VehicleMode) {
