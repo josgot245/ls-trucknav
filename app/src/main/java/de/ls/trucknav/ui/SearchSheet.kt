@@ -12,11 +12,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -37,14 +36,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.ls.trucknav.model.GeoPoint
 import de.ls.trucknav.model.Place
@@ -67,6 +69,8 @@ fun SearchSheet(
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val configuration = LocalConfiguration.current
+    val landscape = configuration.screenWidthDp > configuration.screenHeightDp
 
     // Vor der eigentlichen Suche zeigen wir Favoriten und Verlauf an.
     val showSuggestions = state.query.trim().length < 3
@@ -74,105 +78,187 @@ fun SearchSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        // Im Querformat das ganze Fenster nutzen; das Suchfenster ist dort
+        // zweispaltig (Eingabe links, Treffer rechts).
+        sheetMaxWidth = if (landscape) 2000.dp else 640.dp,
         containerColor = AppSurface,
         contentColor = AppText,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-        ) {
-            Text(
-                text = "Ziel suchen",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = AppText,
-            )
-            Spacer(Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = onQueryChange,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Straße, Ort oder Firma") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (state.query.isNotEmpty()) {
-                        IconButton(onClick = { onQueryChange("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Eingabe löschen")
-                        }
-                    }
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
-            )
-
-            Spacer(Modifier.height(10.dp))
-
-            if (state.searching) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            } else {
-                Spacer(Modifier.height(4.dp))
-            }
-
-            if (showSuggestions) {
-                SuggestionList(
+        // Mit eingeblendeter Tastatur bleiben im Querformat nur rund 100 dp
+        // Hoehe. Deshalb ist die Liste in beiden Faellen scrollbar und auf
+        // eine sinnvolle Hoehe begrenzt, statt einfach abgeschnitten zu werden.
+        if (landscape) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                SearchField(
                     state = state,
+                    onQueryChange = onQueryChange,
+                    keyboard = keyboard,
+                    modifier = Modifier.weight(0.4f),
+                )
+                Column(modifier = Modifier.weight(0.6f)) {
+                    if (state.searching) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    SearchResults(
+                        state = state,
+                        showSuggestions = showSuggestions,
+                        onSelect = onSelect,
+                        onToggleFavorite = onToggleFavorite,
+                        onClearHistory = onClearHistory,
+                        maxListHeight = 240.dp,
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                Text(
+                    text = "Ziel suchen",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = AppText,
+                )
+                Spacer(Modifier.height(12.dp))
+                SearchField(
+                    state = state,
+                    onQueryChange = onQueryChange,
+                    keyboard = keyboard,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                if (state.searching) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else {
+                    Spacer(Modifier.height(4.dp))
+                }
+                SearchResults(
+                    state = state,
+                    showSuggestions = showSuggestions,
                     onSelect = onSelect,
                     onToggleFavorite = onToggleFavorite,
                     onClearHistory = onClearHistory,
+                    maxListHeight = 420.dp,
                 )
-            } else if (state.results.isEmpty()) {
-                Text(
-                    text = if (!state.searching) "Keine Treffer gefunden." else "",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AppTextMuted,
-                    modifier = Modifier.padding(vertical = 12.dp),
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp)
-                ) {
-                    // Index im Schluessel: Photon liefert gelegentlich zwei
-                    // Treffer mit identischem Namen und identischer Position,
-                    // was sonst zu doppelten LazyColumn-Schluesseln fuehrt.
-                    itemsIndexed(
-                        state.results,
-                        key = { index, place -> "res-$index-${placeKey(place)}" },
-                    ) { _, place ->
-                        PlaceRow(
-                            place = place,
-                            from = state.location,
-                            leadingIcon = Icons.Filled.LocationOn,
-                            leadingTint = AppTextMuted,
-                            favorite = state.favorites.any { it == place },
-                            onToggleFavorite = onToggleFavorite,
-                            onClick = { onSelect(place) },
-                        )
-                        HorizontalDivider(color = AppTextMuted.copy(alpha = 0.12f))
-                    }
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.LocationOn,
+                        contentDescription = null,
+                        tint = AppPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Start: aktueller Standort",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppTextMuted,
+                    )
                 }
             }
+        }
+    }
+}
 
-            Spacer(Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Filled.LocationOn,
-                    contentDescription = null,
-                    tint = AppPrimary,
-                    modifier = Modifier.size(18.dp),
+@Composable
+private fun SearchField(
+    state: UiState,
+    onQueryChange: (String) -> Unit,
+    keyboard: androidx.compose.ui.platform.SoftwareKeyboardController?,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = state.query,
+        onValueChange = onQueryChange,
+        modifier = modifier,
+        placeholder = { Text("Straße, Ort oder Firma") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = {
+            if (state.query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(Icons.Filled.Close, contentDescription = "Eingabe löschen")
+                }
+            }
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+    )
+}
+
+@Composable
+private fun SearchResults(
+    state: UiState,
+    showSuggestions: Boolean,
+    onSelect: (Place) -> Unit,
+    onToggleFavorite: (Place) -> Unit,
+    onClearHistory: () -> Unit,
+    maxListHeight: Dp,
+) {
+    when {
+        showSuggestions -> SuggestionList(
+            state = state,
+            onSelect = onSelect,
+            onToggleFavorite = onToggleFavorite,
+            onClearHistory = onClearHistory,
+            maxListHeight = maxListHeight,
+        )
+
+        state.results.isEmpty() -> Text(
+            text = if (!state.searching) "Keine Treffer gefunden." else "",
+            style = MaterialTheme.typography.bodySmall,
+            color = AppTextMuted,
+            modifier = Modifier.padding(vertical = 12.dp),
+        )
+
+        else -> ResultList(
+            state = state,
+            onSelect = onSelect,
+            onToggleFavorite = onToggleFavorite,
+            maxListHeight = maxListHeight,
+        )
+    }
+}
+
+/** Treffer der Ortssuche. Scrollt innerhalb der verfuegbaren Hoehe. */
+@Composable
+private fun ResultList(
+    state: UiState,
+    onSelect: (Place) -> Unit,
+    onToggleFavorite: (Place) -> Unit,
+    maxListHeight: Dp,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxListHeight)
+            .verticalScroll(rememberScrollState())
+    ) {
+        // Index im Schluessel: Photon liefert gelegentlich zwei Treffer mit
+        // identischem Namen und identischer Position.
+        state.results.forEachIndexed { index, place ->
+            key("res-$index-${placeKey(place)}") {
+                PlaceRow(
+                    place = place,
+                    from = state.location,
+                    leadingIcon = Icons.Filled.LocationOn,
+                    leadingTint = AppTextMuted,
+                    favorite = state.favorites.any { it == place },
+                    onToggleFavorite = onToggleFavorite,
+                    onClick = { onSelect(place) },
                 )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "Start: aktueller Standort",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AppTextMuted,
-                )
+                HorizontalDivider(color = AppTextMuted.copy(alpha = 0.12f))
             }
         }
     }
@@ -185,6 +271,7 @@ private fun SuggestionList(
     onSelect: (Place) -> Unit,
     onToggleFavorite: (Place) -> Unit,
     onClearHistory: () -> Unit,
+    maxListHeight: Dp,
 ) {
     if (state.favorites.isEmpty() && state.history.isEmpty()) {
         Text(
@@ -196,52 +283,55 @@ private fun SuggestionList(
         return
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 420.dp)
+            .heightIn(max = maxListHeight)
+            .verticalScroll(rememberScrollState())
     ) {
         if (state.favorites.isNotEmpty()) {
-            item(key = "header-favorites") { SectionHeader("Favoriten") }
-            items(state.favorites, key = { "fav-${placeKey(it)}" }) { place ->
-                PlaceRow(
-                    place = place,
-                    from = state.location,
-                    leadingIcon = Icons.Filled.Star,
-                    leadingTint = AppPrimary,
-                    favorite = true,
-                    onToggleFavorite = onToggleFavorite,
-                    onClick = { onSelect(place) },
-                )
-                HorizontalDivider(color = AppTextMuted.copy(alpha = 0.12f))
+            SectionHeader("Favoriten")
+            state.favorites.forEachIndexed { index, place ->
+                key("fav-$index-${placeKey(place)}") {
+                    PlaceRow(
+                        place = place,
+                        from = state.location,
+                        leadingIcon = Icons.Filled.Star,
+                        leadingTint = AppPrimary,
+                        favorite = true,
+                        onToggleFavorite = onToggleFavorite,
+                        onClick = { onSelect(place) },
+                    )
+                    HorizontalDivider(color = AppTextMuted.copy(alpha = 0.12f))
+                }
             }
         }
         if (state.history.isNotEmpty()) {
-            item(key = "header-history") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SectionHeader("Zuletzt", modifier = Modifier.weight(1f))
-                    TextButton(onClick = onClearHistory) {
-                        Icon(
-                            imageVector = Icons.Filled.Delete,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("Leeren")
-                    }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionHeader("Zuletzt", modifier = Modifier.weight(1f))
+                TextButton(onClick = onClearHistory) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("Leeren")
                 }
             }
-            items(state.history, key = { "his-${placeKey(it)}" }) { place ->
-                PlaceRow(
-                    place = place,
-                    from = state.location,
-                    leadingIcon = Icons.Filled.History,
-                    leadingTint = AppTextMuted,
-                    favorite = state.favorites.any { it == place },
-                    onToggleFavorite = onToggleFavorite,
-                    onClick = { onSelect(place) },
-                )
-                HorizontalDivider(color = AppTextMuted.copy(alpha = 0.12f))
+            state.history.forEachIndexed { index, place ->
+                key("his-$index-${placeKey(place)}") {
+                    PlaceRow(
+                        place = place,
+                        from = state.location,
+                        leadingIcon = Icons.Filled.History,
+                        leadingTint = AppTextMuted,
+                        favorite = state.favorites.any { it == place },
+                        onToggleFavorite = onToggleFavorite,
+                        onClick = { onSelect(place) },
+                    )
+                    HorizontalDivider(color = AppTextMuted.copy(alpha = 0.12f))
+                }
             }
         }
     }
