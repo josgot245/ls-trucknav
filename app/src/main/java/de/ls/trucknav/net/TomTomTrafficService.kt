@@ -1,5 +1,6 @@
 package de.ls.trucknav.net
 
+import android.util.Log
 import de.ls.trucknav.model.GeoPoint
 import de.ls.trucknav.model.TrafficKind
 import de.ls.trucknav.model.TrafficSource
@@ -60,17 +61,28 @@ class TomTomTrafficService(private val client: OkHttpClient = Http.client) {
                 .build()
             try {
                 client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) return@withContext null
-                    parse(response.body?.string().orEmpty())
+                    if (!response.isSuccessful) {
+                        Log.i(LOG_TAG, "TomTom-Abfrage fehlgeschlagen (HTTP ${response.code})")
+                        return@withContext null
+                    }
+                    val warnings = parse(response.body?.string().orEmpty())
+                    Log.i(
+                        LOG_TAG,
+                        if (warnings == null) "TomTom-Antwort nicht lesbar"
+                        else "TomTom: ${warnings.size} Meldungen",
+                    )
+                    warnings
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                Log.i(LOG_TAG, "TomTom-Abfrage fehlgeschlagen: ${e.message}")
                 null
             }
         }
 
     companion object {
+        private const val LOG_TAG = "TruckNavTraffic"
         const val BASE = "https://api.tomtom.com/traffic/services/5/incidentDetails"
 
         /**

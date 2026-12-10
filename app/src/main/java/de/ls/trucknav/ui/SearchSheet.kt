@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -137,7 +138,13 @@ fun SearchSheet(
                         .fillMaxWidth()
                         .heightIn(max = 420.dp)
                 ) {
-                    items(state.results, key = { "res-${placeKey(it)}" }) { place ->
+                    // Index im Schluessel: Photon liefert gelegentlich zwei
+                    // Treffer mit identischem Namen und identischer Position,
+                    // was sonst zu doppelten LazyColumn-Schluesseln fuehrt.
+                    itemsIndexed(
+                        state.results,
+                        key = { index, place -> "res-$index-${placeKey(place)}" },
+                    ) { _, place ->
                         PlaceRow(
                             place = place,
                             from = state.location,

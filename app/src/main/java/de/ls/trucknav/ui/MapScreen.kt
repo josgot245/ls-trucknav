@@ -1191,7 +1191,7 @@ private fun RouteCard(
                 }
             }
 
-            if (state.trafficEnabled && state.trafficWarnings.isNotEmpty()) {
+            if (state.trafficEnabled) {
                 Spacer(Modifier.height(if (compact) 8.dp else 10.dp))
                 OutlinedButton(
                     onClick = onOpenTraffic,
@@ -1202,7 +1202,11 @@ private fun RouteCard(
                 ) {
                     Icon(Icons.Filled.Traffic, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Verkehrsmeldungen auf der Route")
+                    val count = state.trafficEntries.size
+                    Text(
+                        if (count > 0) "Verkehrsmeldungen auf der Route ($count)"
+                        else "Verkehrsmeldungen auf der Route",
+                    )
                 }
             }
 
@@ -1427,7 +1431,7 @@ private fun NavDashboard(
                     Spacer(Modifier.width(8.dp))
                     Text("Navigation beenden")
                 }
-                if (state.trafficEnabled && state.trafficWarnings.isNotEmpty()) {
+                if (state.trafficEnabled) {
                     RoundIconButton(
                         imageVector = Icons.Filled.Traffic,
                         contentDescription = "Verkehrsmeldungen auf der Route",

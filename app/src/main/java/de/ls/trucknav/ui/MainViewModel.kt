@@ -636,7 +636,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 trafficFetchedAt = stamp ?: it.trafficFetchedAt,
             )
         }
-        refreshTrafficListIfOpen()
+        refreshTrafficListIfRoute()
     }
 
     /** Oeffnet das Fenster mit den Verkehrsmeldungen auf der Route. */
@@ -673,8 +673,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun refreshTrafficListIfOpen() {
-        if (_state.value.showTrafficList) refreshTrafficList()
+    /**
+     * Aktualisiert die Meldungen entlang der Route auch bei geschlossenem
+     * Fenster, damit die Anzahl auf der Routenkarte stimmt.
+     */
+    private fun refreshTrafficListIfRoute() {
+        if (_state.value.route != null) refreshTrafficList()
     }
 
     /**
@@ -1073,6 +1077,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(searching = true) }
             try {
                 val results = photonApi.search(query.trim(), _state.value.location)
+                    .distinctBy { "${it.name}|${it.point.lat}|${it.point.lon}" }
                 _state.update { it.copy(results = results, searching = false) }
             } catch (e: CancellationException) {
                 throw e
@@ -1278,7 +1283,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         maybeFetchOfficialParking(autobahnRoadsIn(route))
         _state.value.location?.let { publishPois(it) }
         refreshTankpoolListIfOpen()
-        refreshTrafficListIfOpen()
+        // Nach dem Zuruecksetzen sofort neue Verkehrsdaten fuer die Route holen,
+        // damit Routenkarte und Liste nicht leer bleiben.
+        lastTomtomFetchAt = 0L
+        lastTomtomCenter = null
+        _state.value.location?.let { point ->
+            maybeFetchTraffic(point, _state.value.speedLimitRoad)
+        }
+        refreshTrafficListIfRoute()
     }
 
     /** Waehlt eine der vorgeschlagenen Routen aus (Tippen in der Vorschau). */
@@ -1495,17 +1507,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settingsRepo.saveHeightWarnings(heightWarnings)
             settingsRepo.saveMapStyleMode(mapStyleMode)
         }
-        if (cleanKey != wasTomTomKey) {
-            // Neuer Key: beim naechsten Fix sofort neu abfragen.
+        if (cleanKey.isEmpty()) {
+            if (tomtomWarnings.isNotEmpty() || wasTomTomKey.isNotEmpty()) {
+                tomtomWarnings = emptyList()
+                publishTraffic(fresh = false)
+            }
             lastTomtomFetchAt = 0L
             lastTomtomCenter = null
             lastTomtomKey = null
-            if (cleanKey.isEmpty()) {
-                tomtomWarnings = emptyList()
-                publishTraffic(fresh = false)
-            } else {
-                _state.value.location?.let { maybeFetchTomTomTraffic(it) }
-            }
+        } else {
+            // Beim Speichern neu abfragen, damit ein neuer Key sofort wirkt
+            // und die Liste den aktuellen Stand zeigt.
+            lastTomtomFetchAt = 0L
+            lastTomtomCenter = null
+            _state.value.location?.let { maybeFetchTomTomTraffic(it) }
         }
         when {
             !cameraWarnings -> _state.update {
