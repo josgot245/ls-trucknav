@@ -101,7 +101,7 @@ sind kostenlos; TomTom-Verkehr ist optional und benötigt einen eigenen Key.
 Alternativ per USB-Debugging:
 
 ```powershell
-adb install -r "C:\Users\joshu\Documents\Standardprojekt\LSTruckNav\LS-TruckNav-0.6.7.apk"
+adb install -r "C:\Users\USER\Documents\Standardprojekt\LSTruckNav\LS-TruckNav-0.6.7.apk"
 ```
 
 Voraussetzung: Android 10 oder neuer.
@@ -246,7 +246,7 @@ Voraussetzungen (auf diesem Rechner bereits eingerichtet):
 
 ```powershell
 $env:JAVA_HOME = 'C:\dev\jdk21'
-& C:\dev\gradle-8.9\bin\gradle.bat -p "C:\Users\joshu\Documents\Standardprojekt\LSTruckNav" :app:assembleDebug
+& C:\dev\gradle-8.9\bin\gradle.bat -p "C:\Users\USER\Documents\Standardprojekt\LSTruckNav" :app:assembleDebug
 ```
 
 Die Debug-APK liegt danach unter:
